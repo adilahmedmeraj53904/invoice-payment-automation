@@ -1,0 +1,843 @@
+{
+  "name": "Invoice Payment Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "create-invoice",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "6eb78571-9af3-4c21-929a-161b98273dc1",
+      "name": "Webhook - Create Invoice",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        128,
+        48
+      ],
+      "notes": "Lovable website form POSTs JSON here: customerName, customerEmail, customerPhone, company, amount, dueDate, description"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $json.body || $json;\nconst now = new Date();\nconst invoiceNumber = 'INV-' + now.getFullYear() + String(now.getMonth()+1).padStart(2,'0') + String(now.getDate()).padStart(2,'0') + '-' + Math.floor(1000 + Math.random()*9000);\nreturn [{ json: {\n  customerName: body.customerName || body.name || '',\n  customerEmail: body.customerEmail || body.email || '',\n  customerPhone: body.customerPhone || body.phone || '',\n  company: body.company || '',\n  amount: Number(body.amount || 0),\n  currency: body.currency || 'USD',\n  dueDate: body.dueDate || body.due_date || '',\n  description: body.description || 'Professional services',\n  invoiceNumber\n}}];"
+      },
+      "id": "69d5c59e-b480-4f7f-afe5-e37717e3e730",
+      "name": "Generate Invoice Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        352,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "tableId": "customers",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "name",
+              "fieldValue": "={{ $json.customerName }}"
+            },
+            {
+              "fieldId": "email",
+              "fieldValue": "={{ $json.customerEmail }}"
+            },
+            {
+              "fieldId": "phone",
+              "fieldValue": "={{ $json.customerPhone }}"
+            },
+            {
+              "fieldId": "company",
+              "fieldValue": "={{ $json.company }}"
+            }
+          ]
+        }
+      },
+      "id": "63cb3dd3-47f2-4499-b649-e4a4b7164d6d",
+      "name": "Supabase - Create Customer",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        576,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "projectRef": "ulmbgrapiwhsrfbaagpr",
+        "tableId": "invoices",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "customer_id",
+              "fieldValue": "={{ $json.id }}"
+            },
+            {
+              "fieldId": "invoice_number",
+              "fieldValue": "={{ $('Generate Invoice Data').item.json.invoiceNumber }}"
+            },
+            {
+              "fieldId": "amount",
+              "fieldValue": "={{ $('Generate Invoice Data').item.json.amount }}"
+            },
+            {
+              "fieldId": "currency",
+              "fieldValue": "={{ $('Generate Invoice Data').item.json.currency }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "pending"
+            },
+            {
+              "fieldId": "due_date",
+              "fieldValue": "={{ $('Generate Invoice Data').item.json.dueDate }}"
+            }
+          ]
+        }
+      },
+      "id": "e413294a-dd49-410d-b61e-471f0b939ade",
+      "name": "Supabase - Create Invoice",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        800,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.stripe.com/v1/checkout/sessions",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "form-urlencoded",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "mode",
+              "value": "payment"
+            },
+            {
+              "name": "success_url",
+              "value": "https://YOUR-WEBSITE-URL/?payment=success"
+            },
+            {
+              "name": "cancel_url",
+              "value": "https://YOUR-WEBSITE-URL/?payment=cancelled"
+            },
+            {
+              "name": "line_items[0][price_data][currency]",
+              "value": "={{ $('Generate Invoice Data').item.json.currency.toLowerCase() }}"
+            },
+            {
+              "name": "line_items[0][price_data][product_data][name]",
+              "value": "={{ 'Invoice ' + $('Generate Invoice Data').item.json.invoiceNumber }}"
+            },
+            {
+              "name": "line_items[0][price_data][unit_amount]",
+              "value": "={{ Math.round($('Generate Invoice Data').item.json.amount * 100) }}"
+            },
+            {
+              "name": "line_items[0][quantity]",
+              "value": "1"
+            },
+            {
+              "name": "metadata[invoiceId]",
+              "value": "={{ $('Supabase - Create Invoice').item.json.id }}"
+            },
+            {
+              "name": "metadata[invoiceNumber]",
+              "value": "={{ $('Generate Invoice Data').item.json.invoiceNumber }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "ac0c72c4-d773-4dd7-b91a-2e17286fae99",
+      "name": "Stripe - Create Checkout",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1008,
+        48
+      ],
+      "notes": "Use Stripe TEST key only. Header Auth: Authorization = Bearer YOUR_STRIPE_SECRET_KEY"
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "update",
+        "projectRef": "ulmbgrapiwhsrfbaagpr",
+        "tableId": "invoices",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Supabase - Create Invoice').item.json.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "payment_link",
+              "fieldValue": "={{ $json.url }}"
+            }
+          ]
+        }
+      },
+      "id": "a6ba86e4-79aa-4779-b637-1f67fed56c9f",
+      "name": "Supabase - Save Payment Link",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1232,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ success: true, invoiceNumber: $('Generate Invoice Data').item.json.invoiceNumber, paymentLink: $('Stripe - Create Checkout').item.json.url }) }}",
+        "options": {}
+      },
+      "id": "3374e155-791f-47b0-8d10-a2911a8ba402",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2368,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "stripe-invoice-payment",
+        "options": {}
+      },
+      "id": "3fb7c00c-69b4-42a6-87fd-24e0a50958b4",
+      "name": "Webhook - Stripe Payment",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        128,
+        368
+      ],
+      "notes": "Stripe webhook endpoint: https://YOUR-N8N-DOMAIN/webhook/stripe-invoice-payment - event checkout.session.completed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cb4e15a7-f728-4499-9f4b-6b786edb2830",
+              "leftValue": "={{ $json.body.type }}",
+              "rightValue": "checkout.session.completed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "3c14a8ee-b3b2-4461-9e4b-8d1bf932b0c3",
+              "leftValue": "={{ $json.body.data.object.payment_status }}",
+              "rightValue": "paid",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6de90f06-67fb-47f1-b560-a672a5103a7b",
+      "name": "IF Payment Paid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        352,
+        368
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "update",
+        "projectRef": "ulmbgrapiwhsrfbaagpr",
+        "tableId": "invoices",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.body.data.object.metadata.invoiceId }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "paid"
+            },
+            {
+              "fieldId": "paid_at",
+              "fieldValue": "={{ $now.toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "4a5651f3-ffa4-4f08-b9f0-a0f3cb1b253d",
+      "name": "Supabase - Mark Paid",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        576,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ 'Payment received for invoice ' + $('Supabase - Mark Paid').item.json.invoice_number }}",
+        "emailType": "text",
+        "message": "={{ 'Thank you. Your payment for invoice ' + $('Supabase - Mark Paid').item.json.invoice_number + ' has been received.' }}",
+        "options": {}
+      },
+      "id": "5dfd3f54-7742-4fbe-a749-be945968f7dd",
+      "name": "Gmail - Payment Confirmation",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        1024,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 9
+            }
+          ]
+        }
+      },
+      "id": "3b147e32-2b38-4462-aa34-a31b3ec15bbc",
+      "name": "Schedule - Daily Reminder",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        128,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "getAll",
+        "projectRef": "ulmbgrapiwhsrfbaagpr",
+        "tableId": "invoices",
+        "returnAll": true,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "pending"
+            }
+          ]
+        }
+      },
+      "id": "71601a14-af95-49a8-948f-1b34bc37aa34",
+      "name": "Supabase - Get Pending Invoices",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        352,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dhaka' });\nreturn $input.all()\n  .filter(item => item.json.due_date < today)\n  .map(item => ({ json: { ...item.json, status: 'overdue' } }));"
+      },
+      "id": "a6160608-5bf8-4747-9ba0-fd262578a307",
+      "name": "Filter Overdue",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        576,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "operation": "update",
+        "projectRef": "ulmbgrapiwhsrfbaagpr",
+        "tableId": "invoices",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "status",
+              "fieldValue": "overdue"
+            }
+          ]
+        }
+      },
+      "id": "1d9fc4d1-7ca2-45a2-bc41-58997c2d9299",
+      "name": "Supabase - Mark Overdue",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        800,
+        608
+      ],
+      "notes": "Reminder email: add a Gmail node after this and send to the customer email. Customer email lookup needs a Supabase Get Customer step by customer_id - add it here in the UI."
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "customers",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $json.customer_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        800,
+        288
+      ],
+      "id": "816deb51-7528-45a1-8ce8-79d748ba4553",
+      "name": "Supabase - Get Customer"
+    },
+    {
+      "parameters": {
+        "operation": "copy",
+        "fileId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_FILEID",
+          "mode": "list",
+          "cachedResultName": "Invoice Template",
+          "cachedResultUrl": "https://docs.google.com/document/d/YOUR-TEMPLATE-DOCUMENT-ID/edit"
+        },
+        "name": "={{ $('Generate Invoice Data').item.json.invoiceNumber }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1456,
+        48
+      ],
+      "id": "a09689e3-d710-446c-a7c6-5a6be818528c",
+      "name": "Google Drive - Copy Template"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentURL": "={{ $json.id }}",
+        "actionsUi": {
+          "actionFields": [
+            {
+              "action": "replaceAll",
+              "text": "{{invoiceNumber}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.invoiceNumber }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{dueDate}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.dueDate }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{customerName}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.customerName }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{company}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.company }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{customerEmail}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.customerEmail }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{description}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.description }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{currency}}",
+              "replaceText": "={{ $('Generate Invoice Data').item.json.currency }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{amount}}",
+              "replaceText": "={{ String($('Generate Invoice Data').item.json.amount) }}"
+            },
+            {
+              "action": "replaceAll",
+              "text": "{{paymentLink}}",
+              "replaceText": "={{ $('Stripe - Create Checkout').item.json.url }}"
+            }
+          ]
+        }
+      },
+      "id": "fcd93dd6-eb32-478b-9830-d4bc79e57abe",
+      "name": "Google Docs - Fill Invoice",
+      "type": "n8n-nodes-base.googleDocs",
+      "typeVersion": 2,
+      "position": [
+        1696,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "download",
+        "fileId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_FILEID",
+          "mode": "id"
+        },
+        "options": {
+          "googleFileConversion": {
+            "conversion": {
+              "docsToFormat": "application/pdf",
+              "slidesToFormat": "application/pdf"
+            }
+          }
+        }
+      },
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        1920,
+        48
+      ],
+      "id": "f21901c3-2375-4721-a7f1-25c949475ddd",
+      "name": "Google Drive - Download PDF"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $('Generate Invoice Data').item.json.customerEmail }}",
+        "subject": "={{ 'Invoice ' + $('Generate Invoice Data').item.json.invoiceNumber + ' from Adil Ahmed' }}",
+        "emailType": "text",
+        "message": "={{ 'Hello ' + $('Generate Invoice Data').item.json.customerName + ',\\n\\nYour invoice ' + $('Generate Invoice Data').item.json.invoiceNumber + ' is ready. The PDF invoice is attached.\\nAmount: ' + $('Generate Invoice Data').item.json.currency + ' ' + $('Generate Invoice Data').item.json.amount + '\\nDue date: ' + $('Generate Invoice Data').item.json.dueDate + '\\n\\nPay here: ' + $('Stripe - Create Checkout').item.json.url + '\\n\\nThank you.' }}",
+        "options": {
+          "attachmentsUi": {
+            "attachmentsBinary": [
+              {}
+            ]
+          }
+        }
+      },
+      "id": "0a4abb49-c986-4321-8db0-d59cabceb3db",
+      "name": "Gmail - Send Invoice",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        2128,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "tableId": "customers",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "keyValue": "={{ $json.customer_id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1024,
+        608
+      ],
+      "id": "5de674cd-5706-4255-b0a6-155fec0408a7",
+      "name": "Supabase - Get Customer for Reminder"
+    },
+    {
+      "parameters": {
+        "sendTo": "={{ $json.email }}",
+        "subject": "={{ 'Payment Reminder: Invoice ' + $('Supabase - Mark Overdue').item.json.invoice_number + ' is overdue' }}",
+        "emailType": "text",
+        "message": "={{ 'Hello ' + $json.name + ',\\n\\nThis is a friendly reminder that invoice ' + $('Supabase - Mark Overdue').item.json.invoice_number + ' is now overdue.\\nAmount due: ' + $('Supabase - Mark Overdue').item.json.currency + ' ' + $('Supabase - Mark Overdue').item.json.amount + '\\nDue date was: ' + $('Supabase - Mark Overdue').item.json.due_date + '\\n\\nPlease complete your payment here: ' + $('Supabase - Mark Overdue').item.json.payment_link + '\\n\\nThank you.' }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        1280,
+        608
+      ],
+      "id": "3cb12ced-c922-41bd-b1f0-0f14d4668cf5",
+      "name": "Gmail - Send Overdue Reminder"
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook - Create Invoice": {
+      "main": [
+        [
+          {
+            "node": "Generate Invoice Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Invoice Data": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Create Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Create Customer": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Create Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Create Invoice": {
+      "main": [
+        [
+          {
+            "node": "Stripe - Create Checkout",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Stripe - Create Checkout": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Save Payment Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Save Payment Link": {
+      "main": [
+        [
+          {
+            "node": "Google Drive - Copy Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook - Stripe Payment": {
+      "main": [
+        [
+          {
+            "node": "IF Payment Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF Payment Paid": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Mark Paid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Mark Paid": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Get Customer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule - Daily Reminder": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Get Pending Invoices",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Get Pending Invoices": {
+      "main": [
+        [
+          {
+            "node": "Filter Overdue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter Overdue": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Mark Overdue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Get Customer": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Payment Confirmation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive - Copy Template": {
+      "main": [
+        [
+          {
+            "node": "Google Docs - Fill Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Docs - Fill Invoice": {
+      "main": [
+        [
+          {
+            "node": "Google Drive - Download PDF",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive - Download PDF": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Send Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Send Invoice": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Mark Overdue": {
+      "main": [
+        [
+          {
+            "node": "Supabase - Get Customer for Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Supabase - Get Customer for Reminder": {
+      "main": [
+        [
+          {
+            "node": "Gmail - Send Overdue Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "1e777f19-8974-4c90-ba43-331b048265be",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "8016af70e2772351af8e46a43445b221929918fc07cf4586ff34bf50bc27e012"
+  },
+  "nodeGroups": [],
+  "tags": []
+}
